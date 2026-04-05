@@ -1,0 +1,123 @@
+version: "3.9"
+
+# ── Networks ──────────────────────────────────────────────────────────────────
+# 'internal' network: services talk to each other — NOT exposed to host
+# This mirrors Kubernetes ClusterIP behaviour: services only reachable inside cluster
+networks:
+  internal:
+    driver: bridge
+
+# ── Volumes ───────────────────────────────────────────────────────────────────
+volumes:
+  postgres_data:   # persists DB between docker-compose down/up
+  redis_data:
+
+# ── Services ──────────────────────────────────────────────────────────────────
+services:
+
+  # ── Infrastructure ──────────────────────────────────────────────────────────
+
+  postgres:
+    image: postgres:15-alpine
+    container_name: aks-shop-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER:     shopuser
+      POSTGRES_PASSWORD: shoppass
+      POSTGRES_DB:       shopdb
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./init.sql:/docker-entrypoint-initdb.d/init.sql:ro  # runs on first boot
+    networks: [internal]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U shopuser -d shopdb"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: aks-shop-redis
+    restart: unless-stopped
+    command: redis-server --appendonly yes --maxmemory 128mb --maxmemory-policy allkeys-lru
+    volumes:
+      - redis_data:/data
+    networks: [internal]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  # ── Microservices ────────────────────────────────────────────────────────────
+
+  user-service:
+    build:
+      context: ./services/user-service
+      dockerfile: Dockerfile
+      target: runner               # build only the production stage
+    container_name: aks-shop-user-service
+    restart: unless-stopped
+    environment:
+      NODE_ENV:     development
+      PORT:         3001
+      DATABASE_URL: postgres://shopuser:shoppass@postgres:5432/shopdb
+    networks: [internal]
+    depends_on:
+      postgres:
+        condition: service_healthy # wait until postgres passes its healthcheck
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:3001/health/live || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+
+  product-service:
+    build:
+      context: ./services/product-service
+      dockerfile: Dockerfile
+      target: runner
+    container_name: aks-shop-product-service
+    restart: unless-stopped
+    environment:
+      NODE_ENV:     development
+      PORT:         3002
+      DATABASE_URL: postgres://shopuser:shoppass@postgres:5432/shopdb
+      REDIS_URL:    redis://redis:6379
+    networks: [internal]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:3002/health/live || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+
+  api-gateway:
+    build:
+      context: ./services/api-gateway
+      dockerfile: Dockerfile
+      target: runner
+    container_name: aks-shop-api-gateway
+    restart: unless-stopped
+    environment:
+      NODE_ENV:            development
+      PORT:                3000
+      USER_SERVICE_URL:    http://user-service:3001
+      PRODUCT_SERVICE_URL: http://product-service:3002
+    ports:
+      - "3000:3000"        # ONLY the gateway is exposed to your laptop — just like AKS Ingress
+    networks: [internal]
+    depends_on:
+      user-service:
+        condition: service_healthy
+      product-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:3000/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 3

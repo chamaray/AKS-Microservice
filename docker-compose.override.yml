@@ -1,0 +1,65 @@
+# ── docker-compose.override.yml ──────────────────────────────────────────────
+# This file is automatically merged with docker-compose.yml by Docker Compose.
+# It adds development-only extras: live source mounting + nodemon hot-reload.
+#
+# Production deployments (GitHub Actions, AKS) use docker-compose.yml only.
+# Never commit real secrets here — use .env files for local dev secrets.
+
+version: "3.9"
+
+services:
+
+  user-service:
+    # Override target to builder stage so devDependencies (nodemon) are present
+    build:
+      target: builder
+    command: ["npx", "nodemon", "src/index.js"]
+    volumes:
+      # Mount source code into container — edits on your laptop instantly reflect
+      # inside the container without rebuilding the image
+      - ./services/user-service/src:/app/src:ro
+    environment:
+      NODE_ENV: development
+
+  product-service:
+    build:
+      target: builder
+    command: ["npx", "nodemon", "src/index.js"]
+    volumes:
+      - ./services/product-service/src:/app/src:ro
+    environment:
+      NODE_ENV: development
+
+  api-gateway:
+    build:
+      target: builder
+    command: ["npx", "nodemon", "src/index.js"]
+    volumes:
+      - ./services/api-gateway/src:/app/src:ro
+    environment:
+      NODE_ENV: development
+
+  # ── Dev extras ──────────────────────────────────────────────────────────────
+
+  # pgAdmin for visual DB inspection during development
+  pgadmin:
+    image: dpage/pgadmin4:latest
+    container_name: aks-shop-pgadmin
+    environment:
+      PGADMIN_DEFAULT_EMAIL:    dev@local.dev
+      PGADMIN_DEFAULT_PASSWORD: devpass
+    ports:
+      - "5050:80"
+    networks: [internal]
+    depends_on: [postgres]
+
+  # Redis Commander for visual cache inspection
+  redis-commander:
+    image: rediscommander/redis-commander:latest
+    container_name: aks-shop-redis-commander
+    environment:
+      REDIS_HOSTS: "local:redis:6379"
+    ports:
+      - "8081:8081"
+    networks: [internal]
+    depends_on: [redis]

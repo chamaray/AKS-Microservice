@@ -1,0 +1,10 @@
+#!/bin/sh
+# .husky/commit-msg
+# Runs commitlint on every git commit message.
+# If the message doesn't follow Conventional Commits, the commit is rejected.
+#
+# Setup (run once after cloning):
+#   npm install          <- installs commitlint + husky at root
+#   npx husky install    <- activates the hooks in .husky/
+
+npx --no-install commitlint --edit "$1"
